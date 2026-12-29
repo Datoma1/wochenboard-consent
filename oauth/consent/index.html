@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wochenboard – Zugriff erlauben</title>
+<style>
+  body{font:16px/1.4 -apple-system,system-ui,sans-serif;background:#f2f3f7;color:#1c1e26;margin:0;display:grid;place-items:center;min-height:100vh}
+  main{background:#fff;border-radius:16px;padding:24px;max-width:420px;width:calc(100% - 32px);box-shadow:0 2px 12px #0002}
+  h1{font-size:20px;margin:0 0 8px} p{margin:8px 0;color:#555}
+  input{width:100%;box-sizing:border-box;padding:10px;margin:6px 0;border:1px solid #ccd;border-radius:10px;font:inherit}
+  button{padding:11px 16px;border:0;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;margin-top:10px}
+  .pri{background:#4c8dff;color:#fff}.sec{background:#e8eaf0;margin-left:8px}
+  .err{color:#c0262d}.box{background:#f2f3f7;border-radius:10px;padding:10px;margin:10px 0;font-size:14px}
+</style>
+</head>
+<body>
+<main id="app"><p>Lädt …</p></main>
+<script src="../../config.js"></script>
+<script type="module">
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
+
+const cfg = window.WOCHENBOARD
+const app = document.getElementById("app")
+const id = new URL(location.href).searchParams.get("authorization_id")
+const supabase = createClient(cfg.supabaseUrl, cfg.supabaseKey)
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]))
+const show = (html) => { app.innerHTML = html }
+
+async function main() {
+  if (!id) return show('<h1>Wochenboard</h1><p class="err">Es fehlt eine Autorisierungs-ID. Bitte den Vorgang in der KI-App neu starten.</p>')
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session) return loginForm()
+  await consent()
+}
+
+function loginForm(msg = "") {
+  show(`<h1>Anmelden</h1><p>Melde dich mit deinem Wochenboard-Konto an, um den Zugriff zu erlauben.</p>
+    <form id="f"><input id="e" type="email" placeholder="E-Mail" autocomplete="username" required>
+    <input id="p" type="password" placeholder="Passwort" autocomplete="current-password" required>
+    <button class="pri">Anmelden</button></form><p class="err">${esc(msg)}</p>`)
+  document.getElementById("f").onsubmit = async (ev) => {
+    ev.preventDefault()
+    const { error } = await supabase.auth.signInWithPassword({ email: e.value, password: p.value })
+    if (error) return loginForm("Anmeldung fehlgeschlagen.")
+    await consent()
+  }
+}
+
+async function consent() {
+  const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(id)
+  if (error || !data) return show(`<h1>Fehler</h1><p class="err">${esc(error?.message || "Ungültige oder abgelaufene Anfrage.")}</p>`)
+  // schon früher erlaubt: direkt zurück zur KI-App
+  if (!("authorization_id" in data) && data.redirect_url) return (location.href = data.redirect_url)
+  const scopes = (data.scope || "").trim().split(/\s+/).filter(Boolean)
+  show(`<h1>Zugriff erlauben?</h1>
+    <p><b>${esc(data.client?.name || "Eine KI-App")}</b> möchte auf deine Wochenboard-Aufgaben zugreifen:
+    Woche lesen, Aufgaben anlegen, verschieben, abhaken und löschen sowie die Vorauswahl lesen und ergänzen.</p>
+    <div class="box">Weiterleitung an:<br>${esc(data.redirect_uri || "")}${scopes.length ? "<br>Angefragt: " + esc(scopes.join(", ")) : ""}</div>
+    <button class="pri" id="ok">Erlauben</button><button class="sec" id="no">Ablehnen</button>`)
+  document.getElementById("ok").onclick = () => decide(true)
+  document.getElementById("no").onclick = () => decide(false)
+}
+
+async function decide(ok) {
+  const r = ok ? await supabase.auth.oauth.approveAuthorization(id) : await supabase.auth.oauth.denyAuthorization(id)
+  if (r.error) return show(`<h1>Fehler</h1><p class="err">${esc(r.error.message)}</p>`)
+  location.href = r.data.redirect_url
+}
+
+main().catch((e) => show(`<h1>Fehler</h1><p class="err">${esc(e.message)}</p>`))
+</script>
+</body>
+</html>
